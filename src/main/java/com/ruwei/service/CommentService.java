@@ -20,7 +20,7 @@ public interface CommentService extends IService<Comment> {
      * 添加评论
      * @param commentAddDTO
      */
-    void addComment(CommentAddDTO commentAddDTO);
+    CommentVO addComment(CommentAddDTO commentAddDTO);
 
     /**
      * 删除评论

@@ -1,5 +1,7 @@
 package com.ruwei.domain.vo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -18,11 +20,13 @@ public class AuthorMiniVO implements Serializable {
     /**
      * 用户内部 id（= Sa-Token loginId）
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
 
     /**
      * 对外展示的唯一编码（前端用于拼接主页链接，如 /user/{userId}）
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long userId;
 
     /**

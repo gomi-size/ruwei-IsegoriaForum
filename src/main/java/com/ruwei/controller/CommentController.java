@@ -32,15 +32,15 @@ public class CommentController {
      */
     @PostMapping("/postComment")
     @RateLimit(limit = 10, window = 60, prefix = "comment")
-    public BaseResponse<String> addComment(@RequestBody CommentAddDTO commentAddDTO){
+    public BaseResponse<CommentVO> addComment(@RequestBody CommentAddDTO commentAddDTO){
 
         ThrowUtils.throwIf(BeanUtil.isEmpty(commentAddDTO)
                 || StrUtil.isBlank(commentAddDTO.getPostCode())
                 || StrUtil.isBlank(commentAddDTO.getContent()),
                 ErrorCode.PARAMS_ERROR,"帖子id或者内容为空");
-        commentService.addComment(commentAddDTO);
 
-        return ResultUtils.success("评论成功");
+
+        return ResultUtils.success(commentService.addComment(commentAddDTO));
     }
 
     /**

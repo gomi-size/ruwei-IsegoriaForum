@@ -1,5 +1,7 @@
 package com.ruwei.domain.vo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -20,8 +22,8 @@ public class CommentVO implements Serializable {
     /**
      * 评论内部 id
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
-
     /**
      * 帖子对外编码（组装时批查 post 带出）
      */
@@ -40,6 +42,7 @@ public class CommentVO implements Serializable {
     /**
      * 父评论 id：0=一级评论，二级回复一律指向顶层评论
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long parentId;
 
     /**

@@ -11,12 +11,14 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.ruwei.common.ErrorCode;
 import com.ruwei.common.ThrowUtils;
 import com.ruwei.component.SensitiveWordFilter;
+import com.ruwei.component.notification.event.CommentBroadcastEvent;
 import com.ruwei.component.notification.event.CommentEvent;
 import com.ruwei.component.notification.event.ReplyEvent;
 import com.ruwei.domain.Enum.PostStatusEnum;
 import com.ruwei.domain.Enum.PostVisibilityEnum;
 import com.ruwei.domain.dto.CommentAddDTO;
 import com.ruwei.domain.dto.CommentPageDTO;
+import com.ruwei.domain.dto.CommentPushMessage;
 import com.ruwei.domain.dto.CommentReplyPageDTO;
 import com.ruwei.domain.empty.Auditlog;
 import com.ruwei.domain.empty.Board;
@@ -41,13 +43,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Collections;
-import java.util.Date;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -94,7 +90,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void addComment(CommentAddDTO commentAddDTO) {
+    public CommentVO addComment(CommentAddDTO commentAddDTO) {
         // 当前登录用户内部 id（= Sa-Token loginId）
         long loginId = StpUtil.getLoginIdAsLong();
 
@@ -119,7 +115,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         // visibility=2 仅粉丝可见 → 需关注作者
         if (PostVisibilityEnum.FANS_ONLY.matches(post.getVisibility())) {
             Boolean following = followCacheManager.isFollowing(loginId, post.getUserId());
-            ThrowUtils.throwIf(!following, ErrorCode.NO_AUTH_ERROR, "你不是该作者的粉丝，请先关注");
+            ThrowUtils.throwIf(!Boolean.TRUE.equals(following), ErrorCode.NO_AUTH_ERROR, "你不是该作者的粉丝，请先关注");
         }
         // visibility=3 私密 → 拒绝评论
         ThrowUtils.throwIf(PostVisibilityEnum.PRIVATE.matches(post.getVisibility()),
@@ -147,7 +143,8 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
             parentId = 0L;
         }
 
-        // ===== 5. 落库（status=1 正常） =====
+        // ===== 5. 落库（status=1 正常；显式写时间，保证立即返回的 VO 与 WS 广播均有 createdAt） =====
+        Date now = new Date();
         Comment comment = new Comment();
         comment.setPostId(postId);
         comment.setUserId(loginId);
@@ -157,16 +154,23 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         comment.setStatus(1);
         comment.setLikeCount(0);
         comment.setReplyCount(0);
+        comment.setCreatedAt(now);
+        comment.setUpdatedAt(now);
         boolean saved = save(comment);
         ThrowUtils.throwIf(!saved, ErrorCode.OPERATION_ERROR, "评论失败");
 
         // ===== 6. 事务内计数（CountUtils DB 原子增减） =====
         CountUtils.increment(postService, Post::getId, postId, "commentCount", 1);
+        Integer parentReplyCount = null;
         if (parentId > 0) {
             // 二级回复：父评论 replyCount + 1（仅统计 status=1 的子回复）
             CountUtils.increment(this, Comment::getId, parentId, "replyCount", 1);
+            Comment latestParent = getById(parentId);
+            parentReplyCount = latestParent == null ? null : latestParent.getReplyCount();
         }
-
+        CommentVO commentVO = buildSingleCommentVO(comment, post.getPostCode());
+        Post latestPost = postService.getById(postId);
+        Integer latestPostCommentCount = latestPost == null ? null : latestPost.getCommentCount();
         // ===== 7. 事务提交后发布通知事件（@TransactionalEventListener AFTER_COMMIT 消费） =====
         if (parentId > 0) {
             eventPublisher.publishEvent(new ReplyEvent(this, postId, comment.getId(),
@@ -177,6 +181,17 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         }
         //需要更新es里面的数据
         eventPublisher.publishEvent(new PostIndexEvent(this, postId, PostIndexEvent.Action.INDEX));
+
+        CommentPushMessage pushMessage = new CommentPushMessage();
+        pushMessage.setAction(CommentPushMessage.ACTION_CREATE);
+        pushMessage.setPostCode(post.getPostCode());
+        pushMessage.setPostCommentCount(latestPostCommentCount);
+        pushMessage.setComment(commentVO);
+        pushMessage.setParentId(parentId);
+        pushMessage.setParentReplyCount(parentReplyCount);
+        pushMessage.setTimestamp(now.getTime());
+        eventPublisher.publishEvent(new CommentBroadcastEvent(this, post.getPostCode(), pushMessage));
+        return commentVO;
     }
 
     /**
@@ -239,6 +254,24 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         }
         //需要更新es里面的数据
         eventPublisher.publishEvent(new PostIndexEvent(this, postId, PostIndexEvent.Action.INDEX));
+
+        // 广播删除事件给订阅了该帖子评论频道的所有在线客户端（事务提交后异步发送）
+        Post latestPost = postService.getById(postId);
+        Integer latestPostCommentCount = latestPost == null ? null : latestPost.getCommentCount();
+        Integer latestParentReplyCount = null;
+        if (parentId > 0) {
+            Comment latestParent = getById(parentId);
+            latestParentReplyCount = latestParent == null ? null : latestParent.getReplyCount();
+        }
+        CommentPushMessage pushMessage = new CommentPushMessage();
+        pushMessage.setAction(CommentPushMessage.ACTION_DELETE);
+        pushMessage.setPostCode(post.getPostCode());
+        pushMessage.setPostCommentCount(latestPostCommentCount);
+        pushMessage.setDeletedCommentId(commentId);
+        pushMessage.setParentId(parentId);
+        pushMessage.setParentReplyCount(latestParentReplyCount);
+        pushMessage.setTimestamp(System.currentTimeMillis());
+        eventPublisher.publishEvent(new CommentBroadcastEvent(this, post.getPostCode(), pushMessage));
     }
 
 
@@ -449,4 +482,33 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment>
         auditlogService.save(log);
     }
 
+
+    /**
+     * 单条新评论组装 CommentVO（用于发表评论的 HTTP 返回与 WS 广播）。
+     *
+     * <p>最多一次 {@code userService.listByIds} 查询（评论者 + 可选被回复者）；
+     * 新评论尚无点赞与子回复，{@code isLiked=false}、{@code replies=[]}（列表字段永不为 null）。</p>
+     */
+    private CommentVO buildSingleCommentVO(Comment comment, String postCode) {
+        Set<Long> userIds = new HashSet<>(2);
+        if (comment.getUserId() != null) {
+            userIds.add(comment.getUserId());
+        }
+        if (comment.getReplyToUserId() != null) {
+            userIds.add(comment.getReplyToUserId());
+        }
+        Map<Long, AuthorMiniVO> userMap = userIds.isEmpty() ? Collections.emptyMap()
+                : userService.listByIds(userIds).stream()
+                .collect(Collectors.toMap(User::getId, u -> {
+                    AuthorMiniVO vo = new AuthorMiniVO();
+                    vo.setId(u.getId());
+                    vo.setUserId(u.getUserId());
+                    vo.setNickname(u.getNickname());
+                    vo.setAvatar(u.getAvatar());
+                    return vo;
+                }, (a, b) -> a));
+        CommentVO vo = toCommentVO(comment, postCode, userMap, Collections.emptySet(), null);
+        vo.setReplies(Collections.emptyList());
+        return vo;
+    }
 }
