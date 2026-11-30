@@ -879,6 +879,69 @@ public class PostServiceImpl extends ServiceImpl<PostMapper, Post>
     }
 
     /**
+     * 搜索降级查询（ES 不可用时的 DB 兜底，对齐 {@code EsSearchService.searchPost} 返回结构）。
+     *
+     * <p><b>过滤口径</b>：与 ES 索引口径（{@code EsPostSyncService#shouldIndex}）完全一致 ——
+     * 已发布 + 审核通过 + 公开，已删除由 {@code @TableLogic} 自动排除；
+     * <b>绝不泄露草稿 / 仅粉丝可见 / 私密 / 下架内容</b>（安全过滤必须与索引侧同口径）。</p>
+     *
+     * <p><b>能力降级</b>：无 IK 分词 / 昵称与标签检索 / 命中高亮，关键词在 title、content
+     * 上做 LIKE 模糊匹配；排序退化为「热度 + 时间」（sort=time 时按创建时间倒序）。
+     * 装配链路与 {@link #listPosts} 完全同构：作者批量查询防 N+1，板块/标签/isLiked/isCollected
+     * 复用既有填充器，游客与登录态表现与常规列表一致。</p>
+     *
+     * @param keyword  关键词（可空，空则按条件浏览）
+     * @param boardId  板块过滤（可空）
+     * @param type     内容形态过滤（可空）
+     * @param sort     排序：time=最新；其余（score/默认相关度）统一退化为热度+时间
+     * @param current  页码（从 1 开始）
+     * @param pageSize 每页条数
+     * @return 与 ES 搜索同构的分页结果（PostBrowseVO）
+     */
+    @Override
+    public Page<PostBrowseVO> fallbackSearch(String keyword, Long boardId, Integer type,
+                                             String sort, long current, long pageSize) {
+        String kw = StrUtil.trimToNull(keyword);
+        LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
+                .eq(Post::getStatus, PostStatusEnum.PUBLISHED.getCode())
+                .eq(Post::getAuditStatus, PostAuditStatusEnum.APPROVED.getCode())
+                .eq(Post::getVisibility, PostVisibilityEnum.PUBLIC.getCode())
+                .eq(boardId != null, Post::getBoardId, boardId)
+                .eq(type != null, Post::getType, type);
+        if (kw != null) {
+            // 括号分组：AND (title LIKE ? OR content LIKE ?)，避免 OR 条件逃出状态/可见性过滤范围
+            wrapper.and(w -> w.like(Post::getTitle, kw).or().like(Post::getContent, kw));
+        }
+        if ("time".equals(sort)) {
+            wrapper.orderByDesc(Post::getCreatedAt);
+        } else {
+            // score 与默认相关度统一退化为「热度+时间」（score 为 NULL 的帖子排最后）
+            wrapper.orderByDesc(Post::getScore).orderByDesc(Post::getCreatedAt);
+        }
+        Page<Post> page = this.page(new Page<>(current, pageSize), wrapper);
+
+        // 装配与 listPosts 完全同构（作者批量查询防 N+1；板块/标签/isLiked/isCollected 复用既有填充器）
+        List<Long> authorIds = page.getRecords().stream()
+                .map(Post::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, User> userMap = authorIds.isEmpty() ? Map.of()
+                : userService.listByIds(authorIds).stream()
+                        .collect(Collectors.toMap(User::getId, u -> u, (a, b) -> a));
+        List<PostBrowseVO> voList = page.getRecords().stream()
+                .map(post -> buildPostBrowseVO(post, userMap))
+                .toList();
+        boardBriefFiller.fillBoardBrief(voList);
+        tagBriefFiller.fillTags(voList);
+        fillIsLiked(voList);
+        fillIsCollected(voList);
+        Page<PostBrowseVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        result.setRecords(voList);
+        return result;
+    }
+
+    /**
      * 帖子详情查询（点进帖子后展示完整内容）。
      * 作者本人可看自己任意状态（草稿/审核中/下架）；非作者仅可看「已发布」，
      * 其余状态一律按「帖子不存在」处理（与列表可见性规则一致，不泄露内容存在性）。

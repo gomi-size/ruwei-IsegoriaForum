@@ -1,6 +1,7 @@
 package com.ruwei.service;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.IService;
 import com.ruwei.common.BaseResponse;
 import com.ruwei.domain.dto.AdminPostStatusDTO;
@@ -155,6 +156,31 @@ public interface PostService extends IService<Post> {
      * @return 帖子分页结果（PostBrowseVO，列表轻量展示；点击进入详情请用 {@link #getPostDetail(Long)}）
      */
     IPage<PostBrowseVO> listPosts(PostQueryDTO postQueryDTO);
+
+    /**
+     * 搜索降级查询（ES 不可用时的 DB 兜底，返回结构对齐 ES 搜索）。
+     *
+     * <p>触发时机：{@code EsSearchService.searchPost} 命中 ES 异常或处于熔断窗口时调用，
+     * 由搜索链路自动发起，业务方无需手写调用。</p>
+     *
+     * <p><b>过滤口径</b>：与 ES 索引口径（{@code EsPostSyncService#shouldIndex}）完全一致 ——
+     * 已发布（status=1）+ 审核通过（auditStatus=2）+ 公开（visibility=1），
+     * 已删除由逻辑删除自动排除；<b>绝不泄露草稿 / 仅粉丝可见 / 私密 / 下架内容</b>。</p>
+     *
+     * <p><b>能力降级说明</b>：DB 兜底无 IK 中文分词、无昵称/标签检索、无命中高亮，
+     * 关键词只在 title / content 上做 LIKE 模糊匹配，排序退化为「热度 + 时间」；
+     * 属「搜索不崩」级兜底，ES 恢复后自动切回，前端返回结构不变、无感。</p>
+     *
+     * @param keyword  关键词（可为空，空则按条件浏览）
+     * @param boardId  板块过滤（可空）
+     * @param type     内容形态过滤（可空）
+     * @param sort     排序：score(热度) / time(最新)；DB 侧非 time 统一退化为热度+时间
+     * @param current  页码（从 1 开始）
+     * @param pageSize 每页条数
+     * @return 与 ES 搜索同构的分页结果（PostBrowseVO）
+     */
+    Page<PostBrowseVO> fallbackSearch(String keyword, Long boardId, Integer type,
+                                      String sort, long current, long pageSize);
 
     /**
      * 帖子详情查询（点进帖子后展示完整内容）。

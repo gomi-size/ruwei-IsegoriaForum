@@ -68,6 +68,7 @@ public class InterestMergeJob {
 
         Date since = DateUtil.offsetDay(new Date(), -LOOKBACK_DAYS);
         //直接获取所有的用户
+        //TODO 后续加上游标查询
         List<Long> userIds = userbehaviorService.lambdaQuery()
                 .gt(userBehavior::getCreatedAt, since)
                 .select(userBehavior::getUserId)
@@ -109,7 +110,7 @@ public class InterestMergeJob {
      *
      * @return 本用户合并的画像条数
      */
-    private int mergeOne(Long userId){
+        private int mergeOne(Long userId){
         Map<String, Double> shortTerm = recCacheManager.scanShortInterest(userId);
         if(CollUtil.isEmpty(shortTerm)){
             return 0;
