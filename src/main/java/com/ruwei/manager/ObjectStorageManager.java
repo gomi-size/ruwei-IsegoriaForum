@@ -5,7 +5,8 @@ import java.io.InputStream;
 
 /**
  * 对象存储抽象接口。
- * 当前唯一实现为 {@link CosManager}，通过 yml 中 storage.type=cos 激活（见实现类上的 @ConditionalOnProperty）。
+ *
+ * <p>当前唯一实现为 {@link MinioManager}（基于 MinIO S3 API）。</p>
  */
 public interface ObjectStorageManager {
 

@@ -26,7 +26,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 帖子图片业务：校验、COS key 生成、上传结果组装。
+ * 帖子图片业务：校验、对象存储 key 生成、上传结果组装。
  */
 @Slf4j
 @Service
@@ -76,7 +76,7 @@ public class PostImageServiceImpl extends ServiceImpl<PostImageMapper, PostImage
         try {
             result = objectStorageManager.uploadImage(key, bytes, TYPE_MIME.get(fileType));
         } catch (Exception e) {
-            log.error("图片上传 COS 失败，key={}", key, e);
+            log.error("图片上传 MinIO 失败，key={}", key, e);
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "图片上传失败");
         }
 

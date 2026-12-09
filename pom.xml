@@ -68,11 +68,11 @@
             <version>5.8.37</version> <!-- 升级自 5.8.26：修复 JDK 17 下 JSON/反射的 InaccessibleObjectException -->
         </dependency>
 
-        <!--COS-->
+        <!-- MinIO 对象存储 -->
         <dependency>
-            <groupId>com.qcloud</groupId>
-            <artifactId>cos_api</artifactId>
-            <version>5.6.227</version>
+            <groupId>io.minio</groupId>
+            <artifactId>minio</artifactId>
+            <version>8.5.17</version>
         </dependency>
         <!--https://doc.xiaominfo.com/， knife4j-->
         <dependency>

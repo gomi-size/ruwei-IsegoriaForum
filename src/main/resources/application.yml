@@ -18,6 +18,16 @@ cors:
     - http://localhost:5174
     - http://192.168.1.106:5176
     - http://192.168.153.1:5173
+# ===== MinIO 对象存储配置 =====
+# 真实凭据请在 gitignored 的 application-local.yml 或环境变量中覆盖，禁止明文提交生产密钥。
+minio:
+  endpoint: ${MINIO_ENDPOINT:http://127.0.0.1:9000}
+  public-url: ${MINIO_PUBLIC_URL:}
+  access-key: ${MINIO_ACCESS_KEY:minioadmin}
+  secret-key: ${MINIO_SECRET_KEY:minioadmin}
+  bucket-name: ${MINIO_BUCKET_NAME:isegoria-forum}
+  auto-create-bucket: ${MINIO_AUTO_CREATE_BUCKET:true}
+
 spring:
   servlet:
     multipart:
